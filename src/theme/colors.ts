@@ -14,8 +14,7 @@ export const colors = {
   text: theme.text,
   muted: theme.textSecondary,
   danger: theme.danger,
-  // Texto sobre `primary`: el teal es claro, el blanco no da contraste.
-  onPrimary: '#0A0B0D',
+  onPrimary: theme.onPrimary,
 } as const;
 
 // Acentos suaves por área (mismos hex del kit, sin inventar colores). Nada de

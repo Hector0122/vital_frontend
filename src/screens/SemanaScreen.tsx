@@ -408,7 +408,7 @@ const styles = StyleSheet.create({
     paddingVertical: spacing.xs,
     marginHorizontal: 2,
     borderRadius: radius.sm,
-    gap: 4,
+    gap: spacing.xxs,
     minHeight: 72,
   },
   diaElegido: { backgroundColor: colors.surface },
@@ -418,7 +418,7 @@ const styles = StyleSheet.create({
   punto: { width: 8, height: 8, borderRadius: 4 },
   puntoVacio: { borderWidth: 1, borderColor: colors.border },
   flex: { flex: 1 },
-  puntosFila: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  puntosFila: { flexDirection: 'row', alignItems: 'center', gap: spacing.xxs },
   puntoVez: { width: 10, height: 10, borderRadius: 5 },
   minutos: {
     ...type.caption,
