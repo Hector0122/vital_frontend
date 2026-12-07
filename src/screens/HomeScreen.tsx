@@ -161,7 +161,7 @@ const styles = StyleSheet.create({
   mensaje: { ...type.body, color: colors.muted, marginBottom: spacing.xs },
   section: { ...type.h2, color: colors.text, marginTop: spacing.md },
   card: { backgroundColor: colors.surface, borderRadius: radius.md, padding: spacing.sm, gap: spacing.xs },
-  fila: { flexDirection: 'row', gap: 4 },
+  fila: { flexDirection: 'row', gap: spacing.xxs },
   inicial: { flex: 1, textAlign: 'center', ...type.caption, color: colors.muted },
   meta: { gap: 6, marginTop: spacing.xs },
   metaHeader: { flexDirection: 'row', alignItems: 'center', gap: spacing.xs },

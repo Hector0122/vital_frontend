@@ -1,6 +1,8 @@
+// Copia de arcd_kit (github.com/Hector0122/arcd_kit) en el commit e714d07. No editar aquí: cambia el kit y vuelve a copiar.
 /**
- * @hector/arcd_kit — tokens compartidos entre todas las apps de producto
- * (Varo, VaultGaming, Vaulta, Vellum, Veya, Velody).
+ * arcd_kit — tokens compartidos entre las apps de producto (ver README.md
+ * para la lista real de quién lo usa). Para web, `tokens.css` se genera
+ * desde este archivo: `node scripts/build-tokens-css.mjs`.
  *
  * Filosofía: lo que se comparte es la ESTRUCTURA (grises, spacing, radios,
  * sombras, motion, escala tipográfica). Lo que NO se comparte a propósito
@@ -50,7 +52,7 @@ export const semantic = {
 // Ahora cada app referencia estos nombres — no vuelve a pasar.
 //
 // Cuando un color de marca coincide con un semántico (verde de Varo =
-// success, rojo de VaultGaming = danger) NO se redefine el hex: se
+// success, rojo de GameVault = danger) NO se redefine el hex: se
 // referencia el mismo valor de `semantic`, para que sea imposible que
 // diverjan con el tiempo.
 // ---------------------------------------------------------------------------
@@ -59,11 +61,12 @@ export const hues = {
   azure: semantic.info.light, // Varo (acento) — mismo azul que info
   slateBlue: '#4A7DB8', // Vellum — azul apagado de "papel", distinto de azure a propósito
   blue: '#3B82F6', // Velody — azul vívido de marca (antes blue-500/600 de Tailwind, sin curar), distinto de azure/slateBlue a propósito
-  teal: '#2BD4CE', // Vaulta / Veya
+  teal: '#2BD4CE', // Vaulta / Veya / Vital
   purple: '#7B6BF5', // Vaulta / Veya / Velody
-  amber: semantic.warning.light, // VaultGaming / Vellum — mismo ámbar que warning
-  red: semantic.danger.light, // VaultGaming — mismo rojo que danger, sin excepción
-  orange: '#F97316', // sin usar hoy en brands — Velody usa naranja como acento secundario propio (loop markers, toggles), no como color de marca
+  amber: semantic.warning.light, // GameVault / Vellum / Vital — mismo ámbar que warning
+  red: semantic.danger.light, // GameVault — mismo rojo que danger, sin excepción
+  orange: '#F97316', // PokeV (acento) — naranja de llama
+  pokeRed: '#EE1C25', // PokeV — rojo saturado de Pokéball, distinto a propósito del `red` (=danger, más apagado/rosado)
 } as const;
 
 // ---------------------------------------------------------------------------
@@ -180,30 +183,60 @@ export const type = {
   h2: { fontSize: 20, lineHeight: 26, fontWeight: '600' as const },
   body: { fontSize: 16, lineHeight: 23, fontWeight: '400' as const },
   bodySm: { fontSize: 14, lineHeight: 20, fontWeight: '400' as const },
-  label: { fontSize: 12, lineHeight: 16, fontFamily: fontFamily.mono, fontWeight: '500' as const },
-  caption: { fontSize: 11, lineHeight: 14, fontFamily: fontFamily.mono, fontWeight: '500' as const },
+  // Sin `fontWeight` a propósito: en Android, `fontFamily` custom + `fontWeight`
+  // hace que RN busque una variante de peso que no existe como archivo y cae en
+  // silencio a la fuente del sistema (visto en PokeV, RN 0.86). El .ttf de IBM
+  // Plex Mono ya es "Medium".
+  label: { fontSize: 12, lineHeight: 16, fontFamily: fontFamily.mono },
+  caption: { fontSize: 11, lineHeight: 14, fontFamily: fontFamily.mono },
 } as const;
 
 // ---------------------------------------------------------------------------
 // Theme factory — mismo shape que ya usa Vaulta (el más completo hoy),
 // así la migración de cada app es mecánica: solo cambian primary/accent.
 // ---------------------------------------------------------------------------
-export type BrandAccent = { primary: string; accent: string };
+// `onPrimary` opcional: override explícito; si falta, sale de `onColor(primary)`.
+export type BrandAccent = { primary: string; accent: string; onPrimary?: string };
 
-// rgba(hex, alpha) — para fondos "soft" de badges/highlights sin depender
-// de que cada app lo reinvente (Vellum ya tenía su propio accentSoft suelto).
-// Exportado: úsalo también para tintes de estado (ver VaultGaming StatusBadge).
-export function hexToRgba(hex: string, alpha: number): string {
+function hexToRgb(hex: string): [number, number, number] {
   const h = hex.replace('#', '');
   const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
   const int = parseInt(full, 16);
   /* eslint-disable no-bitwise -- plain RGB channel extraction from a hex int */
-  const r = (int >> 16) & 255;
-  const g = (int >> 8) & 255;
-  const b = int & 255;
+  return [(int >> 16) & 255, (int >> 8) & 255, int & 255];
   /* eslint-enable no-bitwise */
+}
+
+// rgba(hex, alpha) — para fondos "soft" de badges/highlights sin depender
+// de que cada app lo reinvente (Vellum ya tenía su propio accentSoft suelto).
+// Exportado: úsalo también para tintes de estado (ver GameVault StatusBadge).
+export function hexToRgba(hex: string, alpha: number): string {
+  const [r, g, b] = hexToRgb(hex);
   return `rgba(${r}, ${g}, ${b}, ${alpha})`;
 }
+
+// Contraste WCAG entre dos hex (1 a 21).
+function contrast(a: string, b: string): number {
+  const lum = (hex: string) => {
+    const [r, g, bl] = hexToRgb(hex).map((v) => {
+      const c = v / 255;
+      return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * r + 0.7152 * g + 0.0722 * bl;
+  };
+  const [hi, lo] = [lum(a), lum(b)].sort((x, y) => y - x);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+// Texto sobre un relleno de marca: blanco mientras llegue a 3:1 (mínimo WCAG
+// para texto grande / controles); si no, casi-negro. Sale oscuro en teal (Vaulta,
+// Vital) y en el verde de Varo, pero Varo lo fija en blanco (ver `brands.varo`).
+export function onColor(fill: string): string {
+  return contrast(fill, neutrals[0]) >= 3 ? neutrals[0] : neutrals[950];
+}
+
+// Opacidad de los fondos "soft" (`primarySoft`/`accentSoft`) por modo.
+export const softAlpha = { light: 0.12, dark: 0.22 } as const;
 
 // Tipo explícito para que TypeScript compare `light`/`dark` estructuralmente
 // como `string`, no como los tipos-literal que arrastra `neutrals` (que es
@@ -221,6 +254,7 @@ export type AppThemeColors = {
   textMuted: string;
   primary: string;
   primarySoft: string;
+  onPrimary: string; // texto/iconos sobre `primary` (ver `onColor`)
   accent: string;
   accentSoft: string;
   success: string;
@@ -245,9 +279,10 @@ export function createAppTheme(brand: BrandAccent) {
     textTertiary: neutrals[500],
     textMuted: neutrals[400],
     primary: brand.primary,
-    primarySoft: hexToRgba(brand.primary, 0.12),
+    primarySoft: hexToRgba(brand.primary, softAlpha.light),
+    onPrimary: brand.onPrimary ?? onColor(brand.primary),
     accent: brand.accent,
-    accentSoft: hexToRgba(brand.accent, 0.12),
+    accentSoft: hexToRgba(brand.accent, softAlpha.light),
     success: semantic.success.light,
     danger: semantic.danger.light,
     warning: semantic.warning.light,
@@ -269,9 +304,10 @@ export function createAppTheme(brand: BrandAccent) {
     textTertiary: neutrals[500],
     textMuted: neutrals[600],
     primary: brand.primary,
-    primarySoft: hexToRgba(brand.primary, 0.22),
+    primarySoft: hexToRgba(brand.primary, softAlpha.dark),
+    onPrimary: brand.onPrimary ?? onColor(brand.primary),
     accent: brand.accent,
-    accentSoft: hexToRgba(brand.accent, 0.22),
+    accentSoft: hexToRgba(brand.accent, softAlpha.dark),
     success: semantic.success.dark,
     danger: semantic.danger.dark,
     warning: semantic.warning.dark,
@@ -294,11 +330,13 @@ export type ThemeColors = AppTheme['light'];
 // colar un "casi-amarillo" o "casi-morado" nuevo por accidente.
 // ---------------------------------------------------------------------------
 export const brands = {
-  varo: { primary: hues.green, accent: hues.azure }, // finanzas
-  vaultgaming: { primary: hues.red, accent: hues.amber }, // backlog de juegos / ofertas — antes crimson propio (#EF4360), ahora el mismo rojo que danger
+  // onPrimary blanco por decisión de Héctor (dic 2026), aunque da 2.5:1 sobre el verde.
+  varo: { primary: hues.green, accent: hues.azure, onPrimary: neutrals[0] }, // finanzas
+  gamevault: { primary: hues.red, accent: hues.amber }, // backlog de juegos / ofertas (antes `vaultgaming`) — el mismo rojo que danger
   vaulta: { primary: hues.teal, accent: hues.purple }, // fotos
   vellum: { primary: hues.slateBlue, accent: hues.amber }, // lector — antes usaba un dorado propio (#D9A441)
   veya: { primary: hues.purple, accent: hues.teal }, // pelis/series/anime — antes usaba su propio morado/teal
   velody: { primary: hues.blue, accent: hues.purple }, // música — auditado 2026-08-11: el color real en uso es un degradado azul→morado (título, CTAs), no naranja/ámbar como se documentó antes sin auditar el código
+  pokev: { primary: hues.pokeRed, accent: hues.orange }, // colección de cartas Pokémon — rojo de Pokéball + naranja de llama
   vital: { primary: hues.teal, accent: hues.amber }, // equilibrio personal — calma (teal) + calidez (ámbar)
 } as const satisfies Record<string, BrandAccent>;

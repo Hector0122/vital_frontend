@@ -1,7 +1,7 @@
 /* eslint-disable react-native/no-inline-styles -- react-native-android-widget no usa StyleSheet: los estilos se serializan a RemoteViews */
 import React from 'react';
 import { FlexWidget, TextWidget } from 'react-native-android-widget';
-import { brands, hexToRgba, neutrals, semantic } from '../theme/tokens';
+import { brands, hexToRgba, neutrals, semantic, spacing } from '../theme/tokens';
 import { parseIso } from '../utils/fechas';
 import type { MetaWidget } from './modelo';
 
@@ -52,7 +52,7 @@ function Fila({ meta }: { meta: MetaWidget }) {
   return (
     <FlexWidget style={{ width: 'match_parent', marginTop: 10 }}>
       <FlexWidget style={{ width: 'match_parent', flexDirection: 'row', alignItems: 'center', marginBottom: 6 }}>
-        <FlexWidget style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: meta.color as Hex, marginRight: 8 }} />
+        <FlexWidget style={{ width: 8, height: 8, borderRadius: 4, backgroundColor: meta.color as Hex, marginRight: spacing.xs }} />
         <FlexWidget style={{ flex: 1 }}>
           <TextWidget text={meta.nombre} maxLines={1} truncate="END" style={{ fontSize: 15, fontWeight: 'bold', color: TEXTO }} />
         </FlexWidget>
@@ -92,7 +92,7 @@ export function MetasWidget({ metas, hoy }: { metas: MetaWidget[]; hoy: string }
       {metas.length ? (
         // FlexWidget y no <>: la librería no soporta Fragments (lanza y el widget queda en blanco).
         <FlexWidget style={{ width: 'match_parent' }}>
-          <FlexWidget style={{ width: 'match_parent', flexDirection: 'row', marginTop: 8 }}>
+          <FlexWidget style={{ width: 'match_parent', flexDirection: 'row', marginTop: spacing.xs }}>
             {INICIALES.map((l, i) => (
               <FlexWidget key={i} style={{ flex: 1, alignItems: 'center' }}>
                 <TextWidget text={l} style={{ fontSize: 11, color: TENUE, fontFamily: 'IBMPlexMono-Medium' }} />
@@ -104,14 +104,14 @@ export function MetasWidget({ metas, hoy }: { metas: MetaWidget[]; hoy: string }
           ))}
         </FlexWidget>
       ) : (
-        <FlexWidget clickAction="OPEN_APP" style={{ width: 'match_parent', marginTop: 12 }}>
+        <FlexWidget clickAction="OPEN_APP" style={{ width: 'match_parent', marginTop: spacing.sm }}>
           <TextWidget
             text="Tus metas de la semana aparecerán aquí."
             style={{ fontSize: 14, color: TEXTO }}
           />
           <TextWidget
             text="Al cerrar la semana, Vital te propone 1 o 2."
-            style={{ fontSize: 12, color: TENUE, marginTop: 4, fontFamily: 'IBMPlexMono-Medium' }}
+            style={{ fontSize: 12, color: TENUE, marginTop: spacing.xxs, fontFamily: 'IBMPlexMono-Medium' }}
           />
         </FlexWidget>
       )}

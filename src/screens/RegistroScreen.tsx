@@ -318,7 +318,7 @@ const styles = StyleSheet.create({
     padding: spacing.sm,
     minHeight: 56,
   },
-  elegida: { flexDirection: 'row', alignItems: 'center', gap: 4 },
+  elegida: { flexDirection: 'row', alignItems: 'center', gap: spacing.xxs },
   elegidaText: { ...type.body, color: colors.text },
   cambiar: { ...type.label, color: colors.primary },
   input: {

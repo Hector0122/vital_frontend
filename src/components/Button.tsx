@@ -6,7 +6,7 @@ import {
   Text,
   ViewStyle,
 } from 'react-native';
-import { colors, radius } from '../theme';
+import { colors, radius, spacing } from '../theme';
 
 type ButtonVariant = 'primary' | 'danger' | 'ghost';
 
@@ -59,8 +59,8 @@ const styles = StyleSheet.create({
     minHeight: 48,
     borderRadius: radius.sm,
     borderCurve: 'continuous',
-    paddingVertical: 12,
-    paddingHorizontal: 20,
+    paddingVertical: spacing.sm,
+    paddingHorizontal: spacing.lg,
     alignItems: 'center',
     justifyContent: 'center',
   },

@@ -1,7 +1,7 @@
 /* eslint-disable react-native/no-inline-styles -- react-native-android-widget no usa StyleSheet: los estilos se serializan a RemoteViews */
 import React from 'react';
 import { FlexWidget, TextWidget } from 'react-native-android-widget';
-import { brands, hexToRgba, neutrals, semantic } from '../theme/tokens';
+import { brands, hexToRgba, neutrals, radius, semantic, spacing } from '../theme/tokens';
 import type { BotonRapido } from './modelo';
 import { CLICK_MARCAR } from './MetasWidget';
 
@@ -19,8 +19,8 @@ function Boton({ b, hoy }: { b: BotonRapido; hoy: string }) {
         flex: 1,
         height: 48,
         marginHorizontal: 3,
-        borderRadius: 14,
-        paddingHorizontal: 8,
+        borderRadius: radius.md,
+        paddingHorizontal: spacing.xs,
         flexDirection: 'row',
         alignItems: 'center',
         backgroundColor: (b.hechoHoy ? hexToRgba(VERDE, 0.16) : neutrals[850]) as Hex,
@@ -45,12 +45,12 @@ export function RapidoWidget({ botones, hoy }: { botones: BotonRapido[]; hoy: st
       style={{
         width: 'match_parent',
         height: 'match_parent',
-        padding: 12,
+        padding: spacing.sm,
         borderRadius: 24,
         backgroundGradient: { from: neutrals[850] as Hex, to: neutrals[950] as Hex, orientation: 'TOP_BOTTOM' },
       }}
     >
-      <FlexWidget clickAction="OPEN_APP" style={{ width: 'match_parent', flexDirection: 'row', marginBottom: 8 }}>
+      <FlexWidget clickAction="OPEN_APP" style={{ width: 'match_parent', flexDirection: 'row', marginBottom: spacing.xs }}>
         <TextWidget text="Hoy hice…" style={{ fontSize: 14, color: TEAL, fontFamily: 'ArchivoBlack-Regular' }} />
       </FlexWidget>
       {filas.map((fila, i) => (
