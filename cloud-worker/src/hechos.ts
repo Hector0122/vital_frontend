@@ -46,8 +46,11 @@ export function textoMeta(m: { nombre: string; meta: number; dias: number }): st
  * (días por actividad aparte de la racha de semanas) y las sensaciones agrupadas
  * por actividad, para que no tenga que contarlas ni cruzarlas él.
  */
-export function entradaParaModelo(e: EntradaRevision) {
+export function entradaParaModelo(e: EntradaRevision, historial: NotaPasada[] = []) {
   const sens = sensacionesPorActividad(e)
+  const candidatos = candidatosDestacado(e)
+  const cambios = cambiosSemanaAnterior(e)
+  const hilos = continuaciones(e, historial)
   const hechas = e.actividades.filter((a) => a.veces > 0).sort((a, b) => b.veces - a.veces || b.minutos - a.minutos)
   const sin = e.actividades.filter((a) => a.veces === 0)
   const sensacionesSemana = Object.keys(e.sensaciones).length ? { sensacionesSemana: e.sensaciones } : {}
@@ -75,11 +78,180 @@ export function entradaParaModelo(e: EntradaRevision) {
       ...(a.vecesAnterior ? { diasSemanaAnterior: a.vecesAnterior } : {})
     })),
     metas: (e.metas ?? []).map(textoMeta),
+    ...(candidatos.length ? { candidatosDestacado: candidatos } : {}),
+    ...(cambios.length ? { cambiosSemanaAnterior: cambios } : {}),
+    ...(hilos.length ? { continuaciones: hilos } : {}),
     ...(e.registros?.length ? { registros: e.registros } : {}),
     ...(e.enfoque ? { enfoque: e.enfoque } : {}),
     ...(e.logros?.length ? { logros: e.logros } : {})
   }
 }
+
+// ---------------------------------------------------------------------------
+// Destacados, comparación con la semana anterior y lo que sigue abierto
+
+const TRABAJO = /^trabajo$/
+const LOGRO = /\b(termin|acab|empec|empez|retom|volvi|nuev|cree\b|logr|primer|por fin|complet|estren|aprend|rehabilit)/
+
+/**
+ * Los registros que más vale la pena contar: el más largo (sin contar el trabajo),
+ * los ratos largos, los días enteros y las notas donde terminó, empezó o retomó algo.
+ */
+export function candidatosDestacado(e: EntradaRevision) {
+  const regs = e.registros ?? []
+  const largo = Math.max(0, ...regs.filter((r) => !TRABAJO.test(normal(r.area))).map((r) => r.minutos ?? 0))
+  return regs
+    .map((r, i) => {
+      const nota = normal(r.nota ?? '')
+      const porque: string[] = []
+      let puntos = 0
+      if (!TRABAJO.test(normal(r.area)) && r.minutos && r.minutos === largo && largo >= 60) {
+        porque.push('lo más largo de la semana')
+        puntos += 3
+      } else if (r.minutos && r.minutos >= 120) {
+        porque.push('un rato largo')
+        puntos += 2
+      }
+      if (/todo el dia/.test(nota)) {
+        porque.push('todo el día')
+        puntos += 2
+      }
+      if (LOGRO.test(nota)) {
+        porque.push('terminó, empezó o retomó algo')
+        puntos += 3
+      }
+      if (nota.length >= 60) puntos += 1
+      if (nota) puntos += 1
+      return { r, i, porque, puntos }
+    })
+    .filter((x) => x.porque.length)
+    .sort((a, b) => b.puntos - a.puntos || a.i - b.i)
+    .slice(0, 6)
+    .map(({ r, porque }) => ({
+      dia: r.dia,
+      actividad: r.actividad,
+      ...(r.minutos ? { tiempo: duracion(r.minutos) } : {}),
+      ...(r.nota ? { nota: r.nota } : {}),
+      porque: porque.join(', ')
+    }))
+}
+
+/** "Caminata: 4 días esta semana y 3 la anterior (1 día más)", lo que más cambió primero. */
+export function cambiosSemanaAnterior(e: EntradaRevision): string[] {
+  if (!e.diasConRegistroAnterior || (e.diasUsandoApp ?? 7) < 7) return []
+  const linea = (nombre: string, ahora: number, antes: number) => {
+    const d = ahora - antes
+    const cambio = d === 0 ? 'igual' : `${plural(Math.abs(d), 'día', 'días')} ${d > 0 ? 'más' : 'menos'}`
+    return `${nombre}: ${plural(ahora, 'día', 'días')} esta semana y ${antes} la anterior (${cambio})`
+  }
+  const filas = e.actividades
+    .filter((a) => a.vecesAnterior !== undefined && (a.veces || a.vecesAnterior))
+    .sort((a, b) => Math.abs(b.veces - b.vecesAnterior!) - Math.abs(a.veces - a.vecesAnterior!) || b.veces - a.veces)
+    .slice(0, 6)
+  if (!filas.length) return []
+  return [
+    linea('Días con algún registro', e.diasConRegistro, e.diasConRegistroAnterior),
+    ...filas.map((a) => linea(a.nombre, a.veces, a.vecesAnterior!))
+  ]
+}
+
+/** Una nota de semanas anteriores (sale del respaldo que la app sube a R2). */
+export interface NotaPasada {
+  fecha: string
+  actividadId: string
+  actividad: string
+  nota: string
+}
+
+const FECHA = /^\d{4}-\d{2}-\d{2}$/
+const sumarDias = (fecha: string, n: number) => {
+  const d = new Date(`${fecha}T12:00:00Z`)
+  d.setUTCDate(d.getUTCDate() + n)
+  return d.toISOString().slice(0, 10)
+}
+
+/** Lunes de la semana revisada, sacado de sus registros. */
+export function lunesDeEntrada(e: EntradaRevision): string | null {
+  const primera = (e.registros ?? []).map((r) => r.fecha).sort()[0]
+  if (!primera) return null
+  const dow = (new Date(`${primera}T12:00:00Z`).getUTCDay() + 6) % 7
+  return sumarDias(primera, -dow)
+}
+
+/** Notas de las `semanas` anteriores a `lunes`, tomadas del respaldo. Lo raro se ignora. */
+export function historialDesdeRespaldo(respaldo: unknown, lunes: string, semanas = 6): NotaPasada[] {
+  const datos = (respaldo as { datos?: { actividades?: unknown; registros?: unknown } } | null)?.datos
+  if (!datos || !Array.isArray(datos.registros)) return []
+  const nombres = new Map<string, string>()
+  for (const a of Array.isArray(datos.actividades) ? (datos.actividades as Record<string, unknown>[]) : [])
+    if (typeof a?.id === 'string' && typeof a?.nombre === 'string') nombres.set(a.id, a.nombre)
+  const desde = sumarDias(lunes, -7 * semanas)
+  const notas: NotaPasada[] = []
+  for (const r of datos.registros as Record<string, unknown>[]) {
+    if (!r || typeof r.fecha !== 'string' || !FECHA.test(r.fecha) || r.fecha < desde || r.fecha >= lunes) continue
+    if (typeof r.actividadId !== 'string' || typeof r.nota !== 'string' || !r.nota.trim()) continue
+    notas.push({ fecha: r.fecha, actividadId: r.actividadId, actividad: nombres.get(r.actividadId) ?? '', nota: r.nota.trim().slice(0, 200) })
+  }
+  return notas.sort((a, b) => a.fecha.localeCompare(b.fecha)).slice(-150)
+}
+
+const VACIAS = new Set(
+  (
+    'para pero como todo toda todos todas mucho mucha muchos muchas poco poca este esta esto estos estas porque aunque ' +
+    'cuando donde desde hasta sobre entre tambien nada algo solo casi rato ratito hice hicimos fuimos fueron estuve estuvo ' +
+    'estaba tenia tengo tiene ahora otra otro otros otras veces poder quiero queria creo bien bastante mismo misma cosas ' +
+    'cosa varias varios sesion sesiones trabaje trabajo hora horas minutos semana nueva nuevo mejor mejore parte partes ' +
+    'final dias manana tarde noche luego despues antes siempre ayer pase pasar hacer haciendo mire mira super genial ' +
+    'buena bueno buenisima buenisimo interesante gusto dedique realmente basicamente practicamente igual demasiado ' +
+    'aqui alla dentro afuera menos mayor menor gran grande nada nunca tanto tanta tantito quede dije dijo ' +
+    // palabras de medio o de familia: se repiten sin que sea "lo mismo que sigue abierto"
+    'capitulo capitulos temporada libro libros juego juegos serie series pelicula peliculas ninos nino hijos hijo'
+  ).split(' ')
+)
+
+const palabrasDe = (texto: string, excluir: string[]) =>
+  new Set(
+    normal(texto)
+      .split(/[^a-z0-9]+/)
+      .filter((p) => p.length >= 4 && !VACIAS.has(p) && !excluir.some((r) => p.startsWith(r)))
+  )
+
+/**
+ * Lo que sigue abierto: notas de esta semana que comparten una palabra con notas de
+ * semanas anteriores de la misma actividad (un libro, una serie, un proyecto).
+ */
+export function continuaciones(e: EntradaRevision, historial: NotaPasada[]) {
+  if (!historial.length) return []
+  type Hilo = { actividad: string; estaSemana: { dia: string; nota: string }[]; antes: Map<string, NotaPasada> }
+  const grupos = new Map<string, Hilo>()
+  for (const r of e.registros ?? []) {
+    if (!r.nota) continue
+    const excluir = raices(r.actividad)
+    const mias = palabrasDe(r.nota, excluir)
+    const previas = historial.filter(
+      (h) => h.actividadId === r.actividadId && [...palabrasDe(h.nota, excluir)].some((p) => mias.has(p))
+    )
+    if (!previas.length) continue
+    const g: Hilo = grupos.get(r.actividadId) ?? { actividad: r.actividad, estaSemana: [], antes: new Map() }
+    if (!g.estaSemana.some((x) => x.nota === r.nota)) g.estaSemana.push({ dia: r.dia, nota: r.nota })
+    for (const h of previas) g.antes.set(`${h.fecha}|${h.nota}`, h)
+    grupos.set(r.actividadId, g)
+  }
+  // Primero lo que avanzó esta semana ("ya casi termino", "retomé") y lo que viene de más semanas.
+  const peso = (g: Hilo) =>
+    (g.estaSemana.some((x) => LOGRO.test(normal(x.nota)) || /\bcasi\b/.test(normal(x.nota))) ? 10 : 0) +
+    new Set([...g.antes.values()].map((h) => lunesDeFecha(h.fecha))).size
+  return [...grupos.values()]
+    .sort((a, b) => peso(b) - peso(a))
+    .slice(0, 4)
+    .map((g) => ({
+      actividad: g.actividad,
+      estaSemana: g.estaSemana.slice(0, 3),
+      antes: [...g.antes.values()].slice(-3).map((h) => ({ fecha: h.fecha, nota: h.nota }))
+    }))
+}
+
+const lunesDeFecha = (fecha: string) => sumarDias(fecha, -((new Date(`${fecha}T12:00:00Z`).getUTCDay() + 6) % 7))
 
 // ---------------------------------------------------------------------------
 // Revisión del texto
@@ -103,6 +275,7 @@ const numero = (t: string) => (/^\d+$/.test(t) ? Number(t) : NUMEROS[t])
 const NUM = `(\\d+|${Object.keys(NUMEROS).join('|')})`
 const UNIDADES_DIAS = /^(veces|vez|dias|dia|sesiones|sesion)$/
 const UNIDADES_SEMANAS = /^(semanas|semana)$/
+const DIFERENCIA = new RegExp(`\\b${NUM}\\s+(?:(dias|dia|veces|vez)\\s+)?(mas|menos)\\b(\\s+que)?`, 'g')
 
 const numerosEn = (texto: string): number[] =>
   [...normal(texto).matchAll(new RegExp(`\\b${NUM}\\b`, 'g'))].map((m) => numero(m[1])).filter((n) => n !== undefined)
@@ -118,6 +291,7 @@ const SENSACIONES: [RegExp, string][] = [
 export interface Problema {
   seccion: keyof Secciones
   indice?: number // en "destacado"
+  texto?: string // la frase de "destacado" que falló, para la corrección
   motivo: string
 }
 
@@ -141,7 +315,12 @@ function contexto(e: EntradaRevision) {
  * con lo que mandó la app. Es a propósito permisiva: solo marca lo que se puede
  * comprobar sin dudas, porque una falsa alarma cuesta reescribir una sección buena.
  */
-export function revisarSecciones(s: Secciones, sugerencias: Sugerencia[], e: EntradaRevision): Problema[] {
+export function revisarSecciones(
+  s: Secciones,
+  sugerencias: Sugerencia[],
+  e: EntradaRevision,
+  historial: NotaPasada[] = []
+): Problema[] {
   const { grupos, notasDe, sens } = contexto(e)
   const act = new Map(e.actividades.map((a) => [a.id, a]))
   const problemas: Problema[] = []
@@ -167,17 +346,34 @@ export function revisarSecciones(s: Secciones, sugerencias: Sugerencia[], e: Ent
     ...sugerencias.map((x) => x.veces),
     ...generales,
     ...(e.logros ?? []).flatMap(numerosEn),
-    ...(e.registros ?? []).flatMap((r) => (r.nota ? numerosEn(r.nota) : []))
+    ...(e.registros ?? []).flatMap((r) => (r.nota ? numerosEn(r.nota) : [])),
+    ...historial.flatMap((h) => numerosEn(h.nota))
   ])
   const semanasValidas = new Set([e.racha, ...(e.logros ?? []).flatMap(numerosEn)])
 
   const revisarNumeros = (texto: string, seccion: keyof Secciones, indice?: number) => {
     for (const frase of normal(texto).split(/[.;:!?]|\bmientras\b/)) {
       const mencionados = grupos.filter((g) => menciona(frase, g.raices)).flatMap((g) => g.ids)
+      // "1 día más que la semana anterior": la diferencia tiene que ser la de esa actividad.
+      for (const m of frase.matchAll(DIFERENCIA)) {
+        const n = numero(m[1])
+        if (n === undefined || (n === 1 && !m[4])) continue // "una vez más" = otra vez
+        const mas = m[3] === 'mas'
+        const cuadra = (ahora: number, antes: number) => Math.abs(ahora - antes) === n && ahora - antes > 0 === mas
+        const candidatas = (mencionados.length ? mencionados : e.actividades.map((a) => a.id))
+          .map((id) => act.get(id))
+          .filter((a) => a?.vecesAnterior !== undefined)
+        if (!candidatas.length && e.diasConRegistroAnterior === undefined) continue // la app no mandó la semana anterior
+        const ok =
+          candidatas.some((a) => cuadra(a!.veces, a!.vecesAnterior!)) ||
+          (e.diasConRegistroAnterior !== undefined && cuadra(e.diasConRegistro, e.diasConRegistroAnterior))
+        if (!ok) problemas.push({ seccion, indice, motivo: `"${m[0].trim()}" no cuadra con la semana anterior` })
+      }
       for (const m of frase.matchAll(new RegExp(`\\b${NUM}\\s+([a-z]+)`, 'g'))) {
         const n = numero(m[1])
         const unidad = m[2]
         if (n === undefined || n < 2) continue // "un día", "una vez": demasiado ambiguo
+        if (/^\s+(mas|menos)\b/.test(frase.slice(m.index! + m[0].length))) continue // ya revisado como diferencia
         if (UNIDADES_SEMANAS.test(unidad)) {
           if (e.racha !== undefined && !semanasValidas.has(n))
             problemas.push({ seccion, indice, motivo: `dice ${n} semanas, pero la racha es de ${e.racha}` })
@@ -245,7 +441,7 @@ export function revisarSecciones(s: Secciones, sugerencias: Sugerencia[], e: Ent
     problemas.push({ seccion: 'proxima', motivo: `no habla de ${primera.nombre}, la primera sugerencia` })
 
   // Citas: lo que va entre comillas tiene que estar en sus notas (o ser el nombre de una actividad).
-  const notas = normal((e.registros ?? []).map((r) => r.nota ?? '').join(' \n '))
+  const notas = normal([...(e.registros ?? []).map((r) => r.nota ?? ''), ...historial.map((h) => h.nota)].join(' \n '))
   const nombres = new Set([...e.actividades.map((a) => normal(a.nombre)), ...e.actividades.map((a) => normal(a.area))])
   const limpia = (t: string) => normal(t).replace(/[^a-z0-9 ]+/g, ' ').replace(/\s+/g, ' ').trim()
   const notasLimpias = limpia(notas)
@@ -261,14 +457,15 @@ export function revisarSecciones(s: Secciones, sugerencias: Sugerencia[], e: Ent
   revisarCitas(s.sentir, 'sentir')
   revisarCitas(s.proxima, 'proxima')
 
+  for (const p of problemas) if (p.seccion === 'destacado' && p.indice !== undefined) p.texto = s.destacado[p.indice]
   return problemas
 }
 
 /** Mensaje para que el modelo corrija su propia respuesta. */
 export const correccion = (problemas: Problema[]) =>
   `Tu respuesta tiene datos que no cuadran con la entrada:\n${problemas
-    .map((p) => `- ${p.seccion}${p.indice !== undefined ? ` ${p.indice + 1}` : ''}: ${p.motivo}`)
-    .join('\n')}\nCorrígelos usando solo los números de "actividadesHechas", "semana" y "metas", y responde de nuevo el JSON completo.`
+    .map((p) => `- ${p.texto ? `en «${p.texto}»` : p.seccion}: ${p.motivo}`)
+    .join('\n')}\nCorrígelos usando solo los números de "actividadesHechas", "semana", "metas" y "cambiosSemanaAnterior", y responde de nuevo el JSON completo.`
 
 // ---------------------------------------------------------------------------
 // Reparación: si ni corrigiendo cuadra, la sección que falla se reescribe con lo seguro.

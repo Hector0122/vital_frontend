@@ -40,6 +40,13 @@ a la actividad correcta, cierre sobre la primera sugerencia y citas que estén e
 algo no cuadra, pide una corrección al mismo modelo; si sigue sin cuadrar, reescribe solo esa
 sección con datos seguros. En los logs solo queda qué sección falló, nunca el texto.
 
+Además le da al modelo los registros que más vale la pena destacar (lo más largo, días enteros,
+lo que terminó o empezó), la comparación de cada actividad con la semana anterior (sus diferencias
+también se revisan) y lo que sigue abierto de semanas pasadas: notas de las 6 semanas anteriores,
+leídas de `respaldos/ultimo.json` en el bucket, que comparten palabras con las de esta semana. Si no
+hay respaldo, la revisión sale igual, sin seguimiento. La comparación va como primera fila de
+"destacado" y el seguimiento como última, así la app actual las muestra sin cambios.
+
 ## Tests
 
 ```bash
