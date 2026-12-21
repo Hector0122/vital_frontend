@@ -4,7 +4,11 @@
  * para hablar de momentos concretos. Devuelve el análisis por secciones y hasta 2
  * metas ligeras. Si Groq falla dos veces (modelo principal y respaldo), responde
  * 502 y la app usa sus reglas locales.
+ *
+ * Desde v0.5 el Worker le manda al modelo los números ya separados por actividad
+ * (entradaParaModelo) y revisa lo que responde antes de aceptarlo (revisarSecciones).
  */
+import { correccion, entradaParaModelo, juntar, reparar, revisarSecciones } from './hechos'
 
 export interface ActividadSemana {
   id: string
@@ -161,10 +165,7 @@ export function limpiarSalida(texto: string, entrada: EntradaRevision): SalidaRe
       sentir: corto(r.sentir, 500),
       proxima: corto(r.proxima, 500)
     }
-    const analisis = [titular, ...secciones.destacado, secciones.metas, secciones.sentir, secciones.proxima]
-      .filter(Boolean)
-      .join('\n\n')
-    return { analisis, sugerencias, secciones }
+    return { analisis: juntar(secciones), sugerencias, secciones }
   }
   // Formato viejo (o un modelo que no siguió el esquema): un solo texto.
   const analisis = corto(r.analisis, 1500)
@@ -188,22 +189,22 @@ export function limpiarMetas(lista: unknown, actividades: { id: string }[], max:
 
 const SISTEMA = `Eres el asistente de Vital, una app de equilibrio personal (no de productividad). Escribes el resumen del domingo: lo que la persona lee para darse cuenta de cómo le fue y querer seguir.
 
-Recibes (JSON):
-- "registros": cada cosa que registró esa semana, con día, actividad, área, minutos, sensación y nota. Las notas son su voz: de ahí salen los momentos concretos.
-- "actividades": conteo de días por actividad esta semana ("veces") y la anterior ("vecesAnterior").
-- "metas": las metas que tenía ESA semana, con "dias" logrados contra "meta".
+Recibes (JSON) los datos con los números ya calculados. Úsalos tal cual; no cuentes ni sumes por tu cuenta:
+- "semana": "diasConRegistro" (días con algún registro), "diasConRegistroSemanaAnterior", "diasUsandoApp" (si es menor que 7, empezó a usar la app a media semana), "semanasSeguidasRegistrando" (la racha, en SEMANAS) y "sensacionesSemana" (totales).
+- "actividadesHechas": cada actividad que registró, con "dias" (días distintos con esa actividad esta semana), "diasSemanaAnterior", "tiempo" total y "sensaciones" (cuántas veces sintió cada cosa CON ESA actividad).
+- "sinRegistro": actividades que no registró esta semana.
+- "metas": cada meta de ESA semana ya escrita como "Nombre: X días contra la meta de Y (estado)".
+- "registros": cada cosa que registró, con día, actividad, área, minutos, sensación y nota. Las notas son su voz: de ahí salen los momentos concretos.
 - "logros": hechos ya calculados por la app (racha, mejor semana, lo retomado). Son ciertos; úsalos.
 - "enfoque": lo que se propuso priorizar esa semana, si existe.
-- "diasUsandoApp": si es menor que 7, empezó a usar la app a media semana.
-- "sensaciones", "diasConRegistro", "diasConRegistroAnterior", "racha".
 
 Escribe estas secciones (español neutro, de "tú", cálido y directo, sin emojis, sin listas ni viñetas dentro del texto):
-- "titular": una frase (máx. 20 palabras) que capture la semana con algo concreto y cierto. No genérico: nada de "fue una buena semana".
+- "titular": una frase (máx. 20 palabras) que capture la semana con algo concreto y cierto. No genérico: nada de "fue una buena semana". Si lleva un número de días o veces de una actividad, es el "dias" de ESA actividad; la racha son semanas, nunca días de una actividad.
 - "destacado": de 1 a 3 frases, cada una un momento concreto, sacado de las notas cuando las hay (lo que terminó, retomó, disfrutó o vivió con alguien). Con días y horas cuando ayuden ("el sábado, 4 horas de…"). Si no hay notas, usa días, horas y patrones, sin inventar de qué se trató.
-- "metas": 1 o 2 frases con el estado real de cada meta (ej. "Caminata se cumplió de sobra, 3 días contra 1; Dibujo no lo registramos ningún día."). Cadena vacía si no hay metas.
-- "sentir": 1 o 2 frases con el patrón de sensaciones ligado a actividades si lo hay (ej. "los días con ejercicio, con energía; el cansancio vino con el trabajo"). Cadena vacía si no hay datos suficientes.
-- "proxima": 1 o 2 frases con una propuesta concreta y pequeña para la semana que viene, coherente con las sugerencias. Cierre tipo "veamos cómo nos va".
-- "sugerencias": de 0 a 2 metas ligeras (ver reglas).
+- "metas": una frase por meta, con sus dos números: "X días contra la meta de Y", tomados de "metas" (ej. "Caminata se cumplió de sobra, 3 días contra la meta de 1; Dibujo no lo registramos ningún día, y la meta era de 2."). Cadena vacía si no hay metas.
+- "sentir": 1 o 2 frases que liguen sensaciones con actividades usando SOLO las "sensaciones" de cada actividad: una actividad va con una sensación únicamente si esa actividad la tiene (ej. "los días de caminata, con energía; el cansancio vino con el trabajo"). Si una actividad no tiene sensaciones, no le pongas ninguna. Cadena vacía si no hay datos suficientes.
+- "proxima": 1 o 2 frases con una propuesta concreta y pequeña para la semana que viene, sobre la PRIMERA de tus "sugerencias" (misma actividad y mismo número de días). Cierre tipo "veamos cómo nos va".
+- "sugerencias": de 0 a 2 metas ligeras (ver reglas). La primera es la más importante.
 
 Reglas de tono:
 - Honesto sin regañar: lo que faltó se nombra con calma y en plural ("no lo registramos", "veamos cómo nos va"). Nunca "fallaste", "deberías", "no cumpliste", "mal".
@@ -213,7 +214,10 @@ Reglas de tono:
 - Sin diagnósticos de salud ni psicológicos.
 
 Reglas de datos — obligatorias:
-- No inventes. Un registro sin nota se describe solo con su día, actividad y duración.
+- No inventes. Un registro sin nota se describe solo con su día, actividad y duración. No agregues detalles, consecuencias ni intenciones que la nota no diga.
+- Cada número que escribas tiene que estar en la entrada. No mezcles números: los "dias" de una actividad no son los de otra, ni la racha, ni "diasConRegistro".
+- Si citas entre comillas, copia palabras que estén en una nota.
+- Muchas actividades de Creatividad son proyectos propios de la persona (una app, un videojuego que está haciendo): habla de lo que hizo con las palabras de la nota o el nombre de la actividad; no supongas que jugó, vio o usó algo.
 - No uses la nota de un día para deducir qué pasó otro día sin nota.
 - El enfoque manda: si pidió dejar algo, no lo sugieras; si pidió hacer algo, priorízalo.
 - El área "Trabajo" no es creatividad ni descanso: si pesó en la semana, menciónala aparte.
@@ -225,7 +229,7 @@ Sugerencias (progreso de a poco):
 - Meta no cumplida: propón lo que sí logró (mínimo 1), sin subir.
 - Puedes proponer retomar algo descuidado con 1 vez.
 - Si predomina el cansancio, prioriza descanso y no subas nada.
-- "motivo": una frase corta y amable. Usa solo ids de "actividades".
+- "motivo": una frase corta y amable. Usa solo ids de "actividadesHechas" o "sinRegistro".
 
 Responde SOLO con JSON: {"titular": string, "destacado": string[], "metas": string, "sentir": string, "proxima": string, "sugerencias": [{"actividadId": string, "veces": number, "motivo": string}]}`
 
@@ -252,12 +256,53 @@ const ESQUEMA = {
   }
 }
 
+/** Tiempo para intentar una corrección: la app deja de esperar a los 60 s. */
+const MARGEN_CORRECCION_MS = 20_000
+
+/**
+ * Pide la revisión y revisa que sus datos cuadren (hechos.ts). Si algo no cuadra,
+ * le pide al mismo modelo una corrección diciéndole qué falló; si sigue sin cuadrar,
+ * reescribe solo esas secciones con lo que se sabe seguro. Si el modelo principal
+ * no responde nada usable, pasa al de respaldo como antes.
+ */
 export async function revisarConGroq(
   entrada: EntradaRevision,
   apiKey: string | undefined,
-  modelo?: string
+  modelo?: string,
+  ahora: () => number = Date.now
 ): Promise<SalidaRevision | null> {
-  return pedirAGroq(SISTEMA, entrada, apiKey, modelo, (t) => limpiarSalida(t, entrada), ESQUEMA)
+  if (!apiKey) {
+    console.error('groq: falta GROQ_API_KEY')
+    return null
+  }
+  const inicio = ahora()
+  const datos = entradaParaModelo(entrada)
+  for (const m of [modelo || MODELO_PRINCIPAL, MODELO_RESPALDO]) {
+    const texto = await llamarGroq(SISTEMA, datos, apiKey, m, ESQUEMA)
+    const salida = texto ? limpiarSalida(texto, entrada) : null
+    if (!salida) {
+      if (texto) console.error('groq: respuesta no usable', m, texto.slice(0, 300))
+      continue
+    }
+    if (!salida.secciones) return salida // formato viejo: no hay secciones que revisar
+    const problemas = revisarSecciones(salida.secciones, salida.sugerencias, entrada)
+    if (!problemas.length) return salida
+    // Solo qué secciones fallaron: el detalle lleva datos de la persona.
+    console.error('revision: datos que no cuadran', m, problemas.map((p) => p.seccion).join(','))
+    if (ahora() - inicio > MARGEN_CORRECCION_MS) return reparar(salida, problemas, entrada)
+
+    const extra = [
+      { role: 'assistant', content: texto! },
+      { role: 'user', content: correccion(problemas) }
+    ]
+    const texto2 = await llamarGroq(SISTEMA, datos, apiKey, m, ESQUEMA, extra)
+    const salida2 = texto2 ? limpiarSalida(texto2, entrada) : null
+    if (!salida2?.secciones) return reparar(salida, problemas, entrada)
+    const problemas2 = revisarSecciones(salida2.secciones, salida2.sugerencias, entrada)
+    if (problemas2.length) console.error('revision: la corrección tampoco cuadra', m, problemas2.map((p) => p.seccion).join(','))
+    return problemas2.length ? reparar(salida2, problemas2, entrada) : salida2
+  }
+  return null
 }
 
 interface GroqResponse {
@@ -298,7 +343,8 @@ export async function llamarGroq(
   entrada: unknown,
   apiKey: string,
   modelo: string,
-  esquema?: object
+  esquema?: object,
+  extra: { role: string; content: string }[] = []
 ): Promise<string | null> {
   const razona = modelo.startsWith('openai/gpt-oss')
   try {
@@ -317,7 +363,8 @@ export async function llamarGroq(
             : { type: 'json_object' },
         messages: [
           { role: 'system', content: sistema },
-          { role: 'user', content: JSON.stringify(entrada) }
+          { role: 'user', content: JSON.stringify(entrada) },
+          ...extra
         ]
       }),
       signal: AbortSignal.timeout(25_000)
