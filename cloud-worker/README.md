@@ -13,7 +13,7 @@ copia literal).
 | PUT | `/fotos/:nombre` | cuerpo = jpeg, `Authorization: Bearer <API_TOKEN>` |
 | GET | `/fotos/:nombre` | |
 | DELETE | `/fotos/:nombre` | |
-| POST | `/revision` | resumen de la semana (conteos y sensaciones, sin notas) → `{analisis, sugerencias}` vía Groq |
+| POST | `/revision` | resumen de la semana (conteos, sensaciones y registros con nota) → `{analisis, sugerencias, secciones}` vía Groq |
 
 `:nombre` tiene que ser como los que genera la app (`abc123.jpg`); cualquier otra cosa → 404.
 
@@ -32,6 +32,13 @@ En la app: Ajustes → Nube e IA → URL del Worker + el mismo token.
 
 Modelo de Groq: `openai/gpt-oss-120b` (como Veya); para cambiarlo, agrega `GROQ_MODEL` en `[vars]`.
 Si Groq falla, `/revision` responde 502 y la app arma la revisión con reglas locales.
+
+Antes de mandar la semana a Groq, el Worker calcula los números por actividad (días, tiempo,
+sensaciones, metas con su número y la racha aparte) en `src/hechos.ts`. Al volver, revisa que
+el texto cuadre con esos datos: números, metas "X días contra la meta de Y", sensaciones ligadas
+a la actividad correcta, cierre sobre la primera sugerencia y citas que estén en las notas. Si
+algo no cuadra, pide una corrección al mismo modelo; si sigue sin cuadrar, reescribe solo esa
+sección con datos seguros. En los logs solo queda qué sección falló, nunca el texto.
 
 ## Tests
 

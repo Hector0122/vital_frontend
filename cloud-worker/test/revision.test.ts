@@ -104,7 +104,7 @@ describe('v0.4: notas, metas reales y secciones', () => {
     destacado: ['El sábado, una hora de ejercicio.'],
     metas: 'Ejercicio se cumplió, 3 días contra 2.',
     sentir: '',
-    proxima: 'Mantener 2 días. Veamos cómo nos va.',
+    proxima: 'Mantener el ejercicio 2 días. Veamos cómo nos va.',
     sugerencias: [{ actividadId: 'a0-0', veces: 3, motivo: 'Vas bien' }]
   }
   const post = (body: unknown) =>
@@ -128,7 +128,7 @@ describe('v0.4: notas, metas reales y secciones', () => {
     const r = (await (await post(rica)).json()) as { analisis: string; secciones: unknown; sugerencias: unknown[] }
     expect(r.secciones).toMatchObject({ titular: 'Semana con energía.', sentir: '' })
     expect(r.analisis).toBe(
-      'Semana con energía.\n\nEl sábado, una hora de ejercicio.\n\nEjercicio se cumplió, 3 días contra 2.\n\nMantener 2 días. Veamos cómo nos va.'
+      'Semana con energía.\n\nEl sábado, una hora de ejercicio.\n\nEjercicio se cumplió, 3 días contra 2.\n\nMantener el ejercicio 2 días. Veamos cómo nos va.'
     )
     expect(r.sugerencias).toHaveLength(1)
     const body = JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string)
