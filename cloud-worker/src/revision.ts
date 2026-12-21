@@ -7,8 +7,10 @@
  *
  * Desde v0.5 el Worker le manda al modelo los números ya separados por actividad
  * (entradaParaModelo) y revisa lo que responde antes de aceptarlo (revisarSecciones).
+ * Desde v0.6 también le da los registros que más vale la pena destacar, la comparación
+ * con la semana anterior y lo que sigue abierto de semanas pasadas (del respaldo en R2).
  */
-import { correccion, entradaParaModelo, juntar, reparar, revisarSecciones } from './hechos'
+import { correccion, entradaParaModelo, juntar, reparar, revisarSecciones, type NotaPasada } from './hechos'
 
 export interface ActividadSemana {
   id: string
@@ -146,7 +148,7 @@ export function validarEntrada(body: unknown): EntradaRevision | null {
 
 /** Lo que devuelve el modelo no es de fiar: solo pasan ids conocidos, 1–7 veces, máx. 2. */
 export function limpiarSalida(texto: string, entrada: EntradaRevision): SalidaRevision | null {
-  let r: Partial<Record<keyof Secciones | 'analisis' | 'sugerencias', unknown>>
+  let r: Partial<Record<keyof Secciones | 'analisis' | 'sugerencias' | 'comparacion' | 'seguimiento', unknown>>
   try {
     r = JSON.parse(texto)
   } catch {
@@ -157,10 +159,12 @@ export function limpiarSalida(texto: string, entrada: EntradaRevision): SalidaRe
   if (titular) {
     const secciones: Secciones = {
       titular,
-      destacado: (Array.isArray(r.destacado) ? r.destacado : [])
-        .map((d) => corto(d, 400))
-        .filter(Boolean)
-        .slice(0, 3),
+      // La app muestra "destacado" como filas: la comparación va primero y el seguimiento al final.
+      destacado: [
+        corto(r.comparacion, 400),
+        ...(Array.isArray(r.destacado) ? r.destacado : []).map((d) => corto(d, 400)).filter(Boolean).slice(0, 3),
+        corto(r.seguimiento, 400)
+      ].filter(Boolean),
       metas: corto(r.metas, 500),
       sentir: corto(r.sentir, 500),
       proxima: corto(r.proxima, 500)
@@ -194,13 +198,18 @@ Recibes (JSON) los datos con los números ya calculados. Úsalos tal cual; no cu
 - "actividadesHechas": cada actividad que registró, con "dias" (días distintos con esa actividad esta semana), "diasSemanaAnterior", "tiempo" total y "sensaciones" (cuántas veces sintió cada cosa CON ESA actividad).
 - "sinRegistro": actividades que no registró esta semana.
 - "metas": cada meta de ESA semana ya escrita como "Nombre: X días contra la meta de Y (estado)".
+- "candidatosDestacado": los registros que más vale la pena contar (el más largo, días enteros, lo que terminó, empezó o retomó), con el porqué.
+- "cambiosSemanaAnterior": cada actividad comparada con la semana anterior, ya calculado ("Caminata: 4 días esta semana y 3 la anterior (1 día más)"). No viene si no hay con qué comparar.
+- "continuaciones": notas de esta semana que siguen algo de semanas anteriores (un libro, una serie, un proyecto), con sus notas de antes y de ahora.
 - "registros": cada cosa que registró, con día, actividad, área, minutos, sensación y nota. Las notas son su voz: de ahí salen los momentos concretos.
 - "logros": hechos ya calculados por la app (racha, mejor semana, lo retomado). Son ciertos; úsalos.
 - "enfoque": lo que se propuso priorizar esa semana, si existe.
 
 Escribe estas secciones (español neutro, de "tú", cálido y directo, sin emojis, sin listas ni viñetas dentro del texto):
 - "titular": una frase (máx. 20 palabras) que capture la semana con algo concreto y cierto. No genérico: nada de "fue una buena semana". Si lleva un número de días o veces de una actividad, es el "dias" de ESA actividad; la racha son semanas, nunca días de una actividad.
-- "destacado": de 1 a 3 frases, cada una un momento concreto, sacado de las notas cuando las hay (lo que terminó, retomó, disfrutó o vivió con alguien). Con días y horas cuando ayuden ("el sábado, 4 horas de…"). Si no hay notas, usa días, horas y patrones, sin inventar de qué se trató.
+- "comparacion": 1 frase con lo que más cambió frente a la semana anterior, con sus números tal como vienen en "cambiosSemanaAnterior" ("Caminaste 4 días, 1 más que la semana anterior"). Si algo bajó mucho, nómbralo con calma e invita a retomarlo. Cadena vacía si no viene "cambiosSemanaAnterior".
+- "destacado": de 1 a 3 frases, cada una un momento concreto, sacado de las notas cuando las hay. Empieza por "candidatosDestacado": lo más largo, los días enteros y lo que terminó, empezó o retomó van antes que lo rutinario. Con días y horas cuando ayuden ("el domingo, 2 horas de caminata…"). Si no hay notas, usa días, horas y patrones, sin inventar de qué se trató.
+- "seguimiento": 1 frase sobre algo que sigue abierto según "continuaciones" (ej. "Ya casi terminas Un mundo feliz, que venías leyendo desde noviembre"). Solo lo que dicen las notas: no supongas que lo terminó ni cuándo lo empezó si no lo dicen. No repitas un momento que ya pusiste en "destacado". Cadena vacía si no viene "continuaciones" o nada sigue abierto.
 - "metas": una frase por meta, con sus dos números: "X días contra la meta de Y", tomados de "metas" (ej. "Caminata se cumplió de sobra, 3 días contra la meta de 1; Dibujo no lo registramos ningún día, y la meta era de 2."). Cadena vacía si no hay metas.
 - "sentir": 1 o 2 frases que liguen sensaciones con actividades usando SOLO las "sensaciones" de cada actividad: una actividad va con una sensación únicamente si esa actividad la tiene (ej. "los días de caminata, con energía; el cansancio vino con el trabajo"). Si una actividad no tiene sensaciones, no le pongas ninguna. Cadena vacía si no hay datos suficientes.
 - "proxima": 1 o 2 frases con una propuesta concreta y pequeña para la semana que viene, sobre la PRIMERA de tus "sugerencias" (misma actividad y mismo número de días). Cierre tipo "veamos cómo nos va".
@@ -208,7 +217,7 @@ Escribe estas secciones (español neutro, de "tú", cálido y directo, sin emoji
 
 Reglas de tono:
 - Honesto sin regañar: lo que faltó se nombra con calma y en plural ("no lo registramos", "veamos cómo nos va"). Nunca "fallaste", "deberías", "no cumpliste", "mal".
-- Si algo bajó frente a la semana anterior, dilo en una frase con una invitación a retomarlo.
+- Lo que bajó frente a la semana anterior va en "comparacion", con una invitación a retomarlo.
 - Nada de elogios vacíos: reconoce solo cosas concretas.
 - El descanso y el tiempo con la familia valen igual que el ejercicio o los proyectos.
 - Sin diagnósticos de salud ni psicológicos.
@@ -231,16 +240,18 @@ Sugerencias (progreso de a poco):
 - Si predomina el cansancio, prioriza descanso y no subas nada.
 - "motivo": una frase corta y amable. Usa solo ids de "actividadesHechas" o "sinRegistro".
 
-Responde SOLO con JSON: {"titular": string, "destacado": string[], "metas": string, "sentir": string, "proxima": string, "sugerencias": [{"actividadId": string, "veces": number, "motivo": string}]}`
+Responde SOLO con JSON: {"titular": string, "comparacion": string, "destacado": string[], "seguimiento": string, "metas": string, "sentir": string, "proxima": string, "sugerencias": [{"actividadId": string, "veces": number, "motivo": string}]}`
 
 /** Esquema estricto: Groq garantiza la forma de la respuesta (si el modelo lo soporta). */
 const ESQUEMA = {
   type: 'object',
   additionalProperties: false,
-  required: ['titular', 'destacado', 'metas', 'sentir', 'proxima', 'sugerencias'],
+  required: ['titular', 'comparacion', 'destacado', 'seguimiento', 'metas', 'sentir', 'proxima', 'sugerencias'],
   properties: {
     titular: { type: 'string' },
+    comparacion: { type: 'string' },
     destacado: { type: 'array', items: { type: 'string' } },
+    seguimiento: { type: 'string' },
     metas: { type: 'string' },
     sentir: { type: 'string' },
     proxima: { type: 'string' },
@@ -269,14 +280,14 @@ export async function revisarConGroq(
   entrada: EntradaRevision,
   apiKey: string | undefined,
   modelo?: string,
-  ahora: () => number = Date.now
+  { historial = [], ahora = Date.now }: { historial?: NotaPasada[]; ahora?: () => number } = {}
 ): Promise<SalidaRevision | null> {
   if (!apiKey) {
     console.error('groq: falta GROQ_API_KEY')
     return null
   }
   const inicio = ahora()
-  const datos = entradaParaModelo(entrada)
+  const datos = entradaParaModelo(entrada, historial)
   for (const m of [modelo || MODELO_PRINCIPAL, MODELO_RESPALDO]) {
     const texto = await llamarGroq(SISTEMA, datos, apiKey, m, ESQUEMA)
     const salida = texto ? limpiarSalida(texto, entrada) : null
@@ -285,7 +296,7 @@ export async function revisarConGroq(
       continue
     }
     if (!salida.secciones) return salida // formato viejo: no hay secciones que revisar
-    const problemas = revisarSecciones(salida.secciones, salida.sugerencias, entrada)
+    const problemas = revisarSecciones(salida.secciones, salida.sugerencias, entrada, historial)
     if (!problemas.length) return salida
     // Solo qué secciones fallaron: el detalle lleva datos de la persona.
     console.error('revision: datos que no cuadran', m, problemas.map((p) => p.seccion).join(','))
@@ -298,7 +309,7 @@ export async function revisarConGroq(
     const texto2 = await llamarGroq(SISTEMA, datos, apiKey, m, ESQUEMA, extra)
     const salida2 = texto2 ? limpiarSalida(texto2, entrada) : null
     if (!salida2?.secciones) return reparar(salida, problemas, entrada)
-    const problemas2 = revisarSecciones(salida2.secciones, salida2.sugerencias, entrada)
+    const problemas2 = revisarSecciones(salida2.secciones, salida2.sugerencias, entrada, historial)
     if (problemas2.length) console.error('revision: la corrección tampoco cuadra', m, problemas2.map((p) => p.seccion).join(','))
     return problemas2.length ? reparar(salida2, problemas2, entrada) : salida2
   }

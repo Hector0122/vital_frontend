@@ -1,6 +1,20 @@
 import { isAuthorized } from './auth'
 import { enfocarConGroq, validarEnfoque } from './enfoque'
-import { revisarConGroq, validarEntrada } from './revision'
+import { historialDesdeRespaldo, lunesDeEntrada, type NotaPasada } from './hechos'
+import { revisarConGroq, validarEntrada, type EntradaRevision } from './revision'
+
+/** Notas de semanas anteriores, del último respaldo que subió la app. Si algo falla, sin historial. */
+async function historialDe(bucket: R2Bucket | undefined, entrada: EntradaRevision): Promise<NotaPasada[]> {
+  const lunes = lunesDeEntrada(entrada)
+  if (!bucket || !lunes) return []
+  try {
+    const obj = await bucket.get('respaldos/ultimo.json')
+    return obj ? historialDesdeRespaldo(JSON.parse(await new Response(obj.body).text()), lunes) : []
+  } catch (e) {
+    console.error('revision: no se pudo leer el respaldo', String(e).slice(0, 100))
+    return []
+  }
+}
 
 export interface Env {
   BUCKET: R2Bucket
@@ -72,7 +86,8 @@ export default {
       if (Number(request.headers.get('Content-Length')) > 64 * 1024) return texto(413, 'Demasiado grande')
       const entrada = validarEntrada(await request.json().catch(() => null))
       if (!entrada) return texto(400, 'Resumen inválido')
-      const salida = await revisarConGroq(entrada, env.GROQ_API_KEY, env.GROQ_MODEL || undefined)
+      const historial = await historialDe(env.BUCKET, entrada)
+      const salida = await revisarConGroq(entrada, env.GROQ_API_KEY, env.GROQ_MODEL || undefined, { historial })
       return salida ? Response.json(salida) : texto(502, 'La IA no respondió')
     }
 

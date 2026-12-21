@@ -1,6 +1,17 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { entradaParaModelo, reparar, revisarSecciones, sentirSeguro } from '../src/hechos'
-import { revisarConGroq, type EntradaRevision, type Secciones, type Sugerencia } from '../src/revision'
+import {
+  cambiosSemanaAnterior,
+  candidatosDestacado,
+  continuaciones,
+  entradaParaModelo,
+  historialDesdeRespaldo,
+  lunesDeEntrada,
+  reparar,
+  revisarSecciones,
+  sentirSeguro
+} from '../src/hechos'
+import worker, { type Env } from '../src/index'
+import { limpiarSalida, revisarConGroq, type EntradaRevision, type Secciones, type Sugerencia } from '../src/revision'
 
 /**
  * Semana armada a partir de los errores que se vieron en revisiones reales
@@ -121,7 +132,14 @@ describe('revisarSecciones', () => {
 
   it('las citas tienen que estar en las notas', () => {
     const p = revisar({ destacado: [buena.destacado[0], 'El jueves dijiste "la mejor serie del año".'] })
-    expect(p).toEqual([{ seccion: 'destacado', indice: 1, motivo: 'cita algo que no está en sus notas: "la mejor serie del año"' }])
+    expect(p).toEqual([
+      {
+        seccion: 'destacado',
+        indice: 1,
+        texto: 'El jueves dijiste "la mejor serie del año".',
+        motivo: 'cita algo que no está en sus notas: "la mejor serie del año"'
+      }
+    ])
   })
 })
 
@@ -186,7 +204,7 @@ describe('revisarConGroq: revisa y corrige', () => {
     const fetchMock = vi.fn(async () => respuesta(mala))
     vi.stubGlobal('fetch', fetchMock)
     let t = 0
-    const r = await revisarConGroq(semana, 'g', undefined, () => (t += 30_000))
+    const r = await revisarConGroq(semana, 'g', undefined, { ahora: () => (t += 30_000) })
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(r?.secciones?.titular).toBe('Llevas 6 semanas seguidas cuidándote.')
   })
@@ -196,5 +214,152 @@ describe('revisarConGroq: revisa y corrige', () => {
     vi.stubGlobal('fetch', fetchMock)
     expect((await revisarConGroq(semana, 'g'))?.secciones).toEqual(buena)
     expect(fetchMock).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('destacados: lo más largo y lo que terminó o empezó', () => {
+  it('pone primero lo que más vale contar, sin tomar el trabajo como lo más largo', () => {
+    const c = candidatosDestacado({
+      ...semana,
+      registros: [
+        ...semana.registros!,
+        reg('2026-12-18', 'viernes', 'pel', 'Películas / series', 'Descanso', { minutos: 30, nota: 'Terminé la serie' })
+      ]
+    })
+    expect(c.find((x) => x.actividad === 'Caminata')).toMatchObject({ dia: 'domingo', tiempo: '2 h', porque: 'lo más largo de la semana' })
+    expect(c[0]).toMatchObject({ nota: 'Terminé la serie' }) // terminar algo pesa más que un rato largo sin nota
+    expect(c.find((x) => x.nota === 'Terminé la serie')?.porque).toBe('terminó, empezó o retomó algo')
+    expect(c.find((x) => x.actividad === 'Gnex')?.porque).toBe('un rato largo') // 3 h de trabajo: largo, pero no "lo más largo"
+  })
+})
+
+describe('comparación con la semana anterior', () => {
+  it('trae cada cambio ya calculado, lo que más cambió primero', () => {
+    expect(cambiosSemanaAnterior(semana)).toEqual([
+      'Días con algún registro: 7 días esta semana y 7 la anterior (igual)',
+      'Bajo / música: 0 días esta semana y 4 la anterior (4 días menos)',
+      'Ejercicio: 2 días esta semana y 0 la anterior (2 días más)',
+      'Gnex: 2 días esta semana y 4 la anterior (2 días menos)',
+      'Caminata: 4 días esta semana y 3 la anterior (1 día más)',
+      'Películas / series: 2 días esta semana y 1 la anterior (1 día más)',
+      'Dibujo: 0 días esta semana y 1 la anterior (1 día menos)'
+    ])
+    expect(cambiosSemanaAnterior({ ...semana, diasUsandoApp: 4 })).toEqual([]) // semana parcial: no se compara
+    expect(cambiosSemanaAnterior({ ...semana, diasConRegistroAnterior: undefined })).toEqual([])
+  })
+
+  it('revisa las diferencias que escribe', () => {
+    const revisar = (comparacion: string) => revisarSecciones({ ...buena, destacado: [comparacion] }, sugerencias, semana)
+    expect(revisar('Caminaste 4 días, 1 más que la semana anterior.')).toEqual([])
+    expect(revisar('La música bajó 4 días menos que la semana anterior; vale retomarla.')).toEqual([])
+    expect(revisar('Caminaste 4 días, 2 más que la semana anterior.')[0].motivo).toBe('"2 mas que" no cuadra con la semana anterior')
+    expect(revisar('Caminaste 4 días, uno menos que la semana anterior.')).toHaveLength(1) // fue uno más
+    expect(revisar('El domingo caminaste una vez más con los niños.')).toEqual([]) // "una vez más" = otra vez
+  })
+
+  it('la comparación va primero y el seguimiento al final de las filas', () => {
+    const r = limpiarSalida(
+      JSON.stringify({ ...buena, comparacion: 'Caminaste 4 días, 1 más que la semana anterior.', seguimiento: 'Sigues con Solaris.', sugerencias }),
+      semana
+    )!
+    expect(r.secciones!.destacado).toEqual(['Caminaste 4 días, 1 más que la semana anterior.', ...buena.destacado, 'Sigues con Solaris.'])
+    // sin los campos nuevos (modelo de respaldo), queda como antes
+    expect(limpiarSalida(JSON.stringify({ ...buena, sugerencias }), semana)!.secciones!.destacado).toEqual(buena.destacado)
+  })
+})
+
+describe('seguimiento de lo que sigue abierto', () => {
+  const conLibro: EntradaRevision = {
+    ...semana,
+    actividades: [...semana.actividades, { id: 'aud', nombre: 'Audiolibro', area: 'Crecimiento', veces: 1, minutos: 30, vecesAnterior: 1 }],
+    registros: [...semana.registros!, reg('2026-12-17', 'jueves', 'aud', 'Audiolibro', 'Crecimiento', { minutos: 30, nota: 'Retomé Solaris de camino a casa' })]
+  }
+  const respaldo = {
+    app: 'vital',
+    datos: {
+      actividades: [
+        { id: 'aud', nombre: 'Audiolibro' },
+        { id: 'pel', nombre: 'Películas / series' }
+      ],
+      registros: [
+        { actividadId: 'aud', fecha: '2026-12-10', nota: 'Empecé Solaris, no le entiendo mucho' },
+        { actividadId: 'aud', fecha: '2026-10-01', nota: 'Solaris hace mucho' }, // fuera de las 6 semanas
+        { actividadId: 'pel', fecha: '2026-12-09', nota: 'Una película de terror' }, // sin palabra en común
+        { actividadId: 'aud', fecha: '2026-12-15', nota: 'Solaris: esta misma semana' }, // ya es la semana revisada
+        { actividadId: 'aud', fecha: 'mal', nota: 'x' },
+        null
+      ]
+    }
+  }
+
+  it('toma del respaldo solo las notas de las semanas anteriores', () => {
+    expect(lunesDeEntrada(conLibro)).toBe('2026-12-14')
+    const h = historialDesdeRespaldo(respaldo, '2026-12-14')
+    expect(h.map((x) => x.fecha)).toEqual(['2026-12-09', '2026-12-10'])
+    expect(h[1]).toEqual({ fecha: '2026-12-10', actividadId: 'aud', actividad: 'Audiolibro', nota: 'Empecé Solaris, no le entiendo mucho' })
+    expect(historialDesdeRespaldo({ nada: 1 }, '2026-12-14')).toEqual([])
+  })
+
+  it('une la nota de esta semana con las de antes de la misma actividad', () => {
+    const c = continuaciones(conLibro, historialDesdeRespaldo(respaldo, '2026-12-14'))
+    expect(c).toEqual([
+      {
+        actividad: 'Audiolibro',
+        estaSemana: [{ dia: 'jueves', nota: 'Retomé Solaris de camino a casa' }],
+        antes: [{ fecha: '2026-12-10', nota: 'Empecé Solaris, no le entiendo mucho' }]
+      }
+    ])
+    expect(continuaciones(conLibro, [])).toEqual([])
+  })
+
+  it('lo que avanzó esta semana va antes que lo que solo se repite', () => {
+    const e: EntradaRevision = {
+      ...semana,
+      actividades: [...semana.actividades, { id: 'lec', nombre: 'Lectura', area: 'Crecimiento', veces: 1, minutos: 30 }],
+      registros: [
+        reg('2026-12-15', 'martes', 'pel', 'Películas / series', 'Descanso', { nota: 'From, el final' }),
+        reg('2026-12-18', 'viernes', 'lec', 'Lectura', 'Crecimiento', { nota: 'Ya casi termino Un mundo feliz' })
+      ]
+    }
+    const h = [
+      { fecha: '2026-11-03', actividadId: 'pel', actividad: 'Películas / series', nota: 'From' },
+      { fecha: '2026-11-17', actividadId: 'pel', actividad: 'Películas / series', nota: 'From otra vez' },
+      { fecha: '2026-12-01', actividadId: 'pel', actividad: 'Películas / series', nota: 'From' },
+      { fecha: '2026-11-04', actividadId: 'lec', actividad: 'Lectura', nota: 'Capítulo 11, Un mundo feliz' },
+      { fecha: '2026-12-02', actividadId: 'pel', actividad: 'Películas / series', nota: 'Otro capítulo de una serie' } // "capítulo" solo no une
+    ]
+    const c = continuaciones(e, h)
+    expect(c.map((x) => x.actividad)).toEqual(['Lectura', 'Películas / series'])
+    expect(c[1].antes.map((x) => x.fecha)).toEqual(['2026-11-03', '2026-11-17', '2026-12-01'])
+  })
+
+  it('una cita de una nota de semanas anteriores es válida', () => {
+    const h = historialDesdeRespaldo(respaldo, '2026-12-14')
+    const s = { ...buena, destacado: ['Sigues con Solaris, que al principio "no le entiendo mucho".'] }
+    expect(revisarSecciones(s, sugerencias, conLibro, h)).toEqual([])
+    expect(revisarSecciones(s, sugerencias, conLibro)).toHaveLength(1)
+  })
+
+  it('POST /revision lee el respaldo y le pasa las continuaciones al modelo', async () => {
+    const guardado = new TextEncoder().encode(JSON.stringify(respaldo))
+    const env = {
+      API_TOKEN: 't',
+      GROQ_API_KEY: 'g',
+      BUCKET: { get: async (k: string) => (k === 'respaldos/ultimo.json' ? { body: new Response(guardado).body } : null) }
+    } as unknown as Env
+    const fetchMock = vi.fn(async () =>
+      Response.json({ choices: [{ message: { content: JSON.stringify({ ...buena, comparacion: '', seguimiento: '', sugerencias }) } }] })
+    )
+    vi.stubGlobal('fetch', fetchMock)
+    const res = await worker.fetch(
+      new Request('https://w.dev/revision', { method: 'POST', headers: { Authorization: 'Bearer t' }, body: JSON.stringify(conLibro) }) as never,
+      env
+    )
+    expect(res.status).toBe(200)
+    const enviado = JSON.parse(JSON.parse((fetchMock.mock.calls[0] as unknown as [string, RequestInit])[1].body as string).messages[1].content)
+    expect(enviado.continuaciones[0].actividad).toBe('Audiolibro')
+    expect(enviado.cambiosSemanaAnterior[1]).toContain('Bajo / música')
+    expect(enviado.candidatosDestacado.map((c: { actividad: string }) => c.actividad)).toContain('Caminata')
+    vi.unstubAllGlobals()
   })
 })
